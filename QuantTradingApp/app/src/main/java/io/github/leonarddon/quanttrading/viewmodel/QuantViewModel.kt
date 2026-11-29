@@ -6,11 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.leonarddon.quanttrading.data.LocalStateRepository
 import io.github.leonarddon.quanttrading.model.HistoricalBacktestPolicy
+import io.github.leonarddon.quanttrading.model.OfflineBacktestSample
 import io.github.leonarddon.quanttrading.model.QuantDiagnosticPolicy
 import io.github.leonarddon.quanttrading.model.QuantDiagnosticReport
 import io.github.leonarddon.quanttrading.model.QuantSignal
 import io.github.leonarddon.quanttrading.model.QuantFormulaPolicy
-import io.github.leonarddon.quanttrading.model.StrategyFormulaPolicy
 import io.github.leonarddon.quanttrading.model.Strategy
 import io.github.leonarddon.quanttrading.model.StockInfo
 import io.github.leonarddon.quanttrading.network.MarketDataResult
@@ -47,6 +47,7 @@ class QuantViewModel : ViewModel() {
     val diagnosticReport: LiveData<QuantDiagnosticReport?> = _diagnosticReport
 
     private val allStrategies = mutableListOf<Strategy>()
+    private val testedTemplates = mutableMapOf<String, Strategy>()
 
     private val signalSampleCodes = listOf(
         "600519", "000858", "000333", "600036", "300750",
@@ -62,8 +63,9 @@ class QuantViewModel : ViewModel() {
             _isLoading.value = true
             allStrategies.clear()
             allStrategies.addAll(LocalStateRepository.getCustomStrategies())
-            allStrategies.addAll(getSeedStrategies())
+            allStrategies.addAll(getSeedStrategies().map { testedTemplates[it.id] ?: it })
             _strategies.value = allStrategies.toList()
+            refreshDiagnosticReport()
             loadQuantSignals()
             _isLoading.value = false
         }
@@ -77,7 +79,8 @@ class QuantViewModel : ViewModel() {
         strategyId: String,
         stockCode: String = DEFAULT_BACKTEST_CODE,
         startDate: String = LocalDate.now().minusYears(1).toString(),
-        endDate: String = LocalDate.now().toString()
+        endDate: String = LocalDate.now().toString(),
+        offlineSample: Boolean = false
     ) {
         viewModelScope.launch {
             _isLoading.value = true
@@ -92,11 +95,18 @@ class QuantViewModel : ViewModel() {
             val fallbackEnd = LocalDate.now()
             val parsedEnd = runCatching { LocalDate.parse(endDate) }.getOrDefault(fallbackEnd)
             val parsedStart = runCatching { LocalDate.parse(startDate) }.getOrDefault(parsedEnd.minusYears(1))
-            val start = if (parsedStart.isAfter(parsedEnd)) parsedEnd.minusYears(1) else parsedStart
-            val end = parsedEnd
+            val start = if (offlineSample) OfflineBacktestSample.start
+                else if (parsedStart.isAfter(parsedEnd)) parsedEnd.minusYears(1) else parsedStart
+            val end = if (offlineSample) OfflineBacktestSample.end else parsedEnd
+            val code = if (offlineSample) OfflineBacktestSample.code else stockCode
             val warmupStart = start.minusDays(BACKTEST_WARMUP_DAYS)
+            val data = if (offlineSample) {
+                MarketDataResult.Success(OfflineBacktestSample.klines(), OfflineBacktestSample.label)
+            } else {
+                MarketDataRepository.getDailyKlinesResult(code, warmupStart, end)
+            }
 
-            when (val klineResult = MarketDataRepository.getDailyKlinesResult(stockCode, warmupStart, end)) {
+            when (val klineResult = data) {
                 is MarketDataResult.Failure -> {
                     _backtestError.value = "${klineResult.message}，历史模拟无法生成。"
                     _isLoading.value = false
@@ -110,10 +120,34 @@ class QuantViewModel : ViewModel() {
                         return@launch
                     }
                     val metrics = result.metrics
+                    if (!offlineSample) {
+                        val actualDates = klineResult.data.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
+                            .filter { it in start..end }
+                        val gains = result.trades.sumOf { it.returnPercent.coerceAtLeast(0.0) }
+                        val losses = -result.trades.sumOf { it.returnPercent.coerceAtMost(0.0) }
+                        val tested = strategy.copy(
+                            winRate = metrics.winRate,
+                            maxDrawdown = metrics.maxDrawdown,
+                            sharpeRatio = metrics.sharpeRatio,
+                            annualReturn = metrics.annualizedReturn,
+                            totalTrades = metrics.totalTrades,
+                            profitFactor = if (losses > 0) gains / losses else 0.0,
+                            backtestSample = "$code · ${actualDates.minOrNull() ?: start} 至 ${actualDates.maxOrNull() ?: end} · ${klineResult.source}"
+                        )
+                        if ("自定义" in strategy.tags) {
+                            LocalStateRepository.updateCustomStrategyBacktest(tested)
+                        } else {
+                            testedTemplates[strategyId] = tested
+                        }
+                        val index = allStrategies.indexOfFirst { it.id == strategyId }
+                        if (index >= 0) allStrategies[index] = tested
+                        _strategies.value = allStrategies.toList()
+                        refreshDiagnosticReport()
+                    }
                     _backtestResult.value = BacktestResult(
                         strategyId = strategyId,
                         strategyName = strategy.name,
-                        stockCode = stockCode,
+                        stockCode = code,
                         startDate = start.toString(),
                         endDate = end.toString(),
                         totalReturn = metrics.totalReturn.toFloat(),
@@ -142,17 +176,10 @@ class QuantViewModel : ViewModel() {
     }
 
     fun createCustomStrategy(name: String, description: String, formula: String): Strategy {
-        val metrics = estimateCustomMetrics(formula)
         val strategy = Strategy(
             id = UUID.randomUUID().toString(),
             name = name,
             description = description,
-            winRate = metrics.winRate,
-            maxDrawdown = metrics.maxDrawdown,
-            sharpeRatio = metrics.sharpeRatio,
-            annualReturn = metrics.annualReturn,
-            totalTrades = metrics.totalTrades,
-            profitFactor = metrics.profitFactor,
             formula = formula,
             tags = listOf("自定义", "公式")
         )
@@ -265,12 +292,6 @@ class QuantViewModel : ViewModel() {
                 id = "1",
                 name = "趋势观察模型",
                 description = "基于均线排列和动量变化记录趋势强弱，用于历史样本复盘，不输出具体交易指令。",
-                winRate = 58.5,
-                maxDrawdown = 15.2,
-                sharpeRatio = 1.18,
-                annualReturn = 12.5,
-                totalTrades = 156,
-                profitFactor = 1.22,
                 formula = "close > ma20 && volume > avg_volume_5",
                 tags = listOf("趋势", "均线")
             ),
@@ -278,12 +299,6 @@ class QuantViewModel : ViewModel() {
                 id = "2",
                 name = "均值回归观察模型",
                 description = "记录价格相对均线和布林带的位置变化，适合做震荡样本的历史统计。",
-                winRate = 55.3,
-                maxDrawdown = 12.8,
-                sharpeRatio = 1.05,
-                annualReturn = 9.2,
-                totalTrades = 238,
-                profitFactor = 1.12,
                 formula = "close < lower_band || close > upper_band",
                 tags = listOf("震荡", "布林带")
             ),
@@ -291,12 +306,6 @@ class QuantViewModel : ViewModel() {
                 id = "3",
                 name = "动量强弱观察模型",
                 description = "跟踪样本股票的相对强弱、成交额变化和波动区间，只用于研究参考。",
-                winRate = 56.2,
-                maxDrawdown = 18.5,
-                sharpeRatio = 1.15,
-                annualReturn = 13.8,
-                totalTrades = 98,
-                profitFactor = 1.20,
                 formula = "close / ma60 > 1.08 && turnover > avg_turnover_20",
                 tags = listOf("动量", "强弱")
             ),
@@ -304,12 +313,6 @@ class QuantViewModel : ViewModel() {
                 id = "4",
                 name = "网格记录模型",
                 description = "在历史震荡样本中记录网格间距、波动和执行偏差，用于观察纪律和风险暴露。",
-                winRate = 52.6,
-                maxDrawdown = 8.5,
-                sharpeRatio = 0.95,
-                annualReturn = 6.2,
-                totalTrades = 456,
-                profitFactor = 1.04,
                 formula = "abs(close - ma20) / ma20 < 0.08",
                 tags = listOf("网格", "震荡")
             ),
@@ -317,44 +320,11 @@ class QuantViewModel : ViewModel() {
                 id = "5",
                 name = "多因子选股模型",
                 description = "综合估值、成长、动量等因子做样本排序，用于观察因子稳定性和阶段适用性。",
-                winRate = 57.8,
-                maxDrawdown = 14.2,
-                sharpeRatio = 1.10,
-                annualReturn = 11.5,
-                totalTrades = 120,
-                profitFactor = 1.14,
                 formula = "pe < 35 && pb < 6 && turnover > avg_turnover_20",
                 tags = listOf("多因子", "价值")
             )
         )
     }
-
-    private fun estimateCustomMetrics(formula: String): CustomMetrics {
-        // Factor count is derived from the parsed AST's distinct indicators rather than
-        // raw substring matching, so it reflects the formula's real structure.
-        val indicators = StrategyFormulaPolicy.referencedIndicators(formula)
-        val factorCount = indicators.size.coerceAtLeast(1)
-        val complexity = (formula.count { it == '&' || it == '|' || it == '<' || it == '>' } / 2)
-            .coerceIn(1, 5)
-        val base = 50.0 + factorCount * 1.4 + complexity * 0.8
-        return CustomMetrics(
-            winRate = base.coerceAtMost(59.0),
-            maxDrawdown = (10.0 + complexity * 1.8 + factorCount * 0.6).coerceAtMost(22.0),
-            sharpeRatio = (0.82 + factorCount * 0.06 + complexity * 0.03).coerceAtMost(1.28),
-            annualReturn = (5.0 + factorCount * 1.1 + complexity * 0.9).coerceAtMost(14.5),
-            totalTrades = 60 + factorCount * 18 + complexity * 12,
-            profitFactor = (1.0 + factorCount * 0.035 + complexity * 0.025).coerceAtMost(1.28)
-        )
-    }
-
-    private data class CustomMetrics(
-        val winRate: Double,
-        val maxDrawdown: Double,
-        val sharpeRatio: Double,
-        val annualReturn: Double,
-        val totalTrades: Int,
-        val profitFactor: Double
-    )
 
     data class BacktestResult(
         val strategyId: String,

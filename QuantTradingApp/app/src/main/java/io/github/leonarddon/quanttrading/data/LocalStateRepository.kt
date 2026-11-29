@@ -13,6 +13,7 @@ import io.github.leonarddon.quanttrading.model.ReviewSnapshot
 import io.github.leonarddon.quanttrading.model.StockFilterCriteria
 import io.github.leonarddon.quanttrading.model.StockInfo
 import io.github.leonarddon.quanttrading.model.StockPriceAlertPolicy
+import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 
@@ -29,6 +30,9 @@ data class AccountDeletionResult(
 
 object LocalStateRepository {
     private val db get() = AppDatabase.instance
+    @Volatile
+    internal var accountDataGeneration: Long = 0
+        private set
 
     suspend fun getUserState(): UserStateEntity {
         val existing = db.userStateDao().get()
@@ -208,8 +212,9 @@ object LocalStateRepository {
         stocks: List<StockInfo>,
         now: Long = System.currentTimeMillis()
     ): List<PriceAlertTrigger> {
-        if (stocks.isEmpty()) return emptyList()
-        val stocksByCode = stocks.associateBy { it.code }
+        val stocksByCode = stocks.filter { StockPriceAlertPolicy.isFreshQuote(it, Instant.ofEpochMilli(now)) }
+            .associateBy { it.code }
+        if (stocksByCode.isEmpty()) return emptyList()
         val alerts = db.priceAlertDao().getEnabledByCodes(stocksByCode.keys.toList())
         if (alerts.isEmpty()) return emptyList()
 
@@ -307,9 +312,20 @@ object LocalStateRepository {
         db.strategyDao().save(strategy.toEntity(System.currentTimeMillis()))
     }
 
-    suspend fun saveReviewSnapshot(reviewData: ReviewData) {
-        db.reviewSnapshotDao().save(reviewData.toSnapshotEntity(System.currentTimeMillis()))
+    suspend fun updateCustomStrategyBacktest(strategy: Strategy) {
+        db.strategyDao().updateBacktest(
+            strategy.id, strategy.winRate, strategy.maxDrawdown, strategy.sharpeRatio,
+            strategy.annualReturn, strategy.totalTrades, strategy.profitFactor,
+            requireNotNull(strategy.backtestSample)
+        )
     }
+
+    suspend fun saveReviewSnapshot(reviewData: ReviewData, tradingDate: String, generation: Long): Boolean =
+        db.withTransaction {
+            if (generation != accountDataGeneration) return@withTransaction false
+            db.reviewSnapshotDao().save(reviewData.toSnapshotEntity(System.currentTimeMillis(), tradingDate))
+            true
+        }
 
     suspend fun getReviewSnapshots(limit: Int = 20): List<ReviewSnapshot> {
         return db.reviewSnapshotDao().getRecent(limit).map { it.toSnapshot() }
@@ -464,7 +480,8 @@ object LocalStateRepository {
             profitFactor = profitFactor,
             formula = formula,
             tagsCsv = tags.joinToString(","),
-            createdAt = createdAt
+            createdAt = createdAt,
+            backtestSample = backtestSample
         )
     }
 
@@ -480,14 +497,15 @@ object LocalStateRepository {
             totalTrades = totalTrades,
             profitFactor = profitFactor,
             formula = formula,
-            tags = tagsCsv.split(",").filter { it.isNotBlank() }
+            tags = tagsCsv.split(",").filter { it.isNotBlank() },
+            backtestSample = backtestSample
         )
     }
 
-    private fun ReviewData.toSnapshotEntity(createdAt: Long): ReviewSnapshotEntity {
+    private fun ReviewData.toSnapshotEntity(createdAt: Long, tradingDate: String): ReviewSnapshotEntity {
         val marketReport = marketAnalysisReport
         return ReviewSnapshotEntity(
-            date = date,
+            date = tradingDate,
             upCount = upCount,
             downCount = downCount,
             limitUpCount = limitUpCount,
@@ -514,7 +532,8 @@ object LocalStateRepository {
                     .filter { text -> text.isNotBlank() }
                     .joinToString(" ")
             }.orEmpty(),
-            createdAt = createdAt
+            createdAt = createdAt,
+            tradingDate = tradingDate
         )
     }
 
@@ -532,7 +551,8 @@ object LocalStateRepository {
             marketGrade = marketGrade,
             marketRegime = marketRegime,
             marketSummary = marketSummary,
-            createdAt = createdAt
+            createdAt = createdAt,
+            tradingDate = tradingDate
         )
     }
 
@@ -554,6 +574,7 @@ object LocalStateRepository {
                     createdAt = System.currentTimeMillis()
                 )
             )
+            accountDataGeneration++
         }
     }
 

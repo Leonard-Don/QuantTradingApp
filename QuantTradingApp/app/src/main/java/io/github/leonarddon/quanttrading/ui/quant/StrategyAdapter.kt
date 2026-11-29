@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import androidx.core.view.isVisible
 import io.github.leonarddon.quanttrading.R
 import io.github.leonarddon.quanttrading.databinding.ItemStrategyBinding
 import io.github.leonarddon.quanttrading.model.Strategy
@@ -34,10 +35,16 @@ class StrategyAdapter(
             binding.apply {
                 tvStrategyName.text = strategy.name
                 tvDescription.text = strategy.description
-                tvWinRate.text = root.context.getString(
+                tvWinRate.text = if (strategy.backtestSample == null) {
+                    root.context.getString(R.string.strategy_not_backtested)
+                } else if (strategy.totalTrades == 0) {
+                    root.context.getString(R.string.strategy_no_trades)
+                } else root.context.getString(
                     R.string.strategy_sample_win_rate,
                     String.format(Locale.CHINA, "%.1f", strategy.winRate)
                 )
+                tvMaxDrawdown.isVisible = strategy.backtestSample != null
+                tvSharpe.isVisible = strategy.backtestSample != null
                 tvMaxDrawdown.text = root.context.getString(
                     R.string.strategy_max_drawdown,
                     String.format(Locale.CHINA, "%.1f", strategy.maxDrawdown)

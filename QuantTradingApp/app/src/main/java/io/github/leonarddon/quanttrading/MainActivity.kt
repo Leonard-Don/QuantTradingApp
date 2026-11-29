@@ -3,6 +3,7 @@ package io.github.leonarddon.quanttrading
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.navigation.fragment.NavHostFragment
@@ -14,6 +15,14 @@ import io.github.leonarddon.quanttrading.util.NotificationHelper
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private val accountSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == AuthActivity.RESULT_ACCOUNT_DELETED) {
+            // Discard the old navigation stack and its fragment ViewModels after account deletion.
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            })
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -29,7 +38,7 @@ class MainActivity : AppCompatActivity() {
         binding.bottomNav.setupWithNavController(navController)
         binding.toolbar.setOnMenuItemClickListener { item ->
             if (item.itemId == R.id.actionAccountSettings) {
-                startActivity(AuthActivity.createIntent(this))
+                accountSettings.launch(AuthActivity.createIntent(this))
                 true
             } else {
                 false

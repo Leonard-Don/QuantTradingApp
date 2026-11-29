@@ -1,4 +1,6 @@
 <resources>
+    <string name="strategy_not_backtested">未回测</string>
+    <string name="strategy_no_trades">模拟无成交</string>
     <string name="app_name">Quant 交易台</string>
     <string name="dialog_close">关闭</string>
     <string name="dialog_cancel">取消</string>

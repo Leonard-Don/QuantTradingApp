@@ -4,7 +4,8 @@ sealed class MarketDataResult<out T> {
     data class Success<T>(
         val data: T,
         val source: String,
-        val warnings: List<String> = emptyList()
+        val warnings: List<String> = emptyList(),
+        val isCached: Boolean = false
     ) : MarketDataResult<T>()
     data class Failure(val message: String, val cause: Throwable? = null) : MarketDataResult<Nothing>()
 

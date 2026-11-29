@@ -9,6 +9,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import io.github.leonarddon.quanttrading.BuildConfig
 import io.github.leonarddon.quanttrading.R
@@ -59,6 +61,9 @@ class AuthActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityAuthBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (savedInstanceState?.getBoolean(STATE_ACCOUNT_DELETED) == true) {
+            markAccountDeleted()
+        }
 
         setSupportActionBar(binding.toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
@@ -141,6 +146,8 @@ class AuthActivity : AppCompatActivity() {
     }
 
     private fun completeAuth(state: UserStateEntity, message: String) {
+        currentFocus?.clearFocus()
+        WindowCompat.getInsetsController(window, binding.root).hide(WindowInsetsCompat.Type.ime())
         renderState(state)
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         if (finishOnAuth) {
@@ -221,6 +228,7 @@ class AuthActivity : AppCompatActivity() {
                     val result = LocalStateRepository.deleteAccount()
                     if (result.success) {
                         NotificationHelper.cancelDailyReminder(this@AuthActivity)
+                        markAccountDeleted()
                     }
                     renderState(LocalStateRepository.getUserState())
                     Toast.makeText(this@AuthActivity, result.message, Toast.LENGTH_LONG).show()
@@ -228,6 +236,18 @@ class AuthActivity : AppCompatActivity() {
             }
             .setNegativeButton(getString(R.string.dialog_cancel), null)
             .show()
+    }
+
+    private var accountDeleted = false
+
+    private fun markAccountDeleted() {
+        accountDeleted = true
+        setResult(RESULT_ACCOUNT_DELETED)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_ACCOUNT_DELETED, accountDeleted)
     }
 
     private fun renderState(state: UserStateEntity) {
@@ -318,6 +338,8 @@ class AuthActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val RESULT_ACCOUNT_DELETED = RESULT_FIRST_USER
+        private const val STATE_ACCOUNT_DELETED = "account_deleted"
         private const val EXTRA_FINISH_ON_AUTH = "finish_on_auth"
 
         fun createIntent(context: Context, finishOnAuth: Boolean = false): Intent {

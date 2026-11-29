@@ -1,5 +1,7 @@
 package io.github.leonarddon.quanttrading.network
 
+import io.github.leonarddon.quanttrading.model.MarketQuoteTime
+
 import io.github.leonarddon.quanttrading.BuildConfig
 import io.github.leonarddon.quanttrading.model.*
 import io.github.leonarddon.quanttrading.model.StockSearchIndex
@@ -128,7 +130,8 @@ object TencentStockApi {
                     yesterdayClose = fields.getOrNull(4).toFiniteDoubleOrNull() ?: 0.0,
                     marketCap = fields.getOrNull(45).toFiniteDoubleOrNull() ?: 0.0,
                     pe = fields.getOrNull(39).toFiniteDoubleOrNull() ?: 0.0,
-                    pb = fields.getOrNull(46).toFiniteDoubleOrNull() ?: 0.0
+                    pb = fields.getOrNull(46).toFiniteDoubleOrNull() ?: 0.0,
+                    quotedAt = MarketQuoteTime.tencent(fields.getOrNull(30))
                 )
                 stocks.add(stock)
             } catch (ignored: Exception) {

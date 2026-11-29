@@ -64,13 +64,11 @@ class FeatureTourInstrumentedTest {
         clickText("注册")
         waitForTextContains("已登录")
 
-        scrollUntilText("隐私政策")
-        clickText("隐私政策")
+        scrollToAccountControl("btnPrivacyPolicy").click()
         waitForTextContains("Quant 交易台用于本机研究记录")
         clickAnyText("关闭")
 
-        scrollUntilText("用户协议")
-        clickText("用户协议")
+        scrollToAccountControl("btnTermsOfService").click()
         waitForTextContains("不构成投资建议")
         clickAnyText("关闭")
 
@@ -83,7 +81,6 @@ class FeatureTourInstrumentedTest {
         waitForRes("etSearch")
         waitForRes("tvStockName", LONG_TIMEOUT_MS)
 
-        setTextByRes("etSearch", "600519")
         waitForRes("tvStockName", LONG_TIMEOUT_MS).click()
         waitForTextContains("指标强度")
 
@@ -142,10 +139,13 @@ class FeatureTourInstrumentedTest {
         waitForText(strategyName, LONG_TIMEOUT_MS)
 
         clickText(strategyName)
+        waitForTextContains("未回测")
         waitForText("历史模拟")
         clickText("历史模拟")
         waitForText("历史模拟参数")
-        clickText("取消")
+        clickText("离线样本")
+        waitForTextContains("离线合成样本")
+        clickText("确定")
     }
 
     private fun exerciseAccountLogoutLogin() {
@@ -236,6 +236,17 @@ class FeatureTourInstrumentedTest {
         field.click()
         field.text = value
         device.waitForIdle()
+    }
+
+    private fun scrollToAccountControl(id: String): UiObject2 {
+        val selector = By.res(PACKAGE_NAME, id)
+        val scroll = waitForRes("authScroll")
+        repeat(8) {
+            device.findObject(selector)?.let { return it }
+            scroll.scroll(androidx.test.uiautomator.Direction.DOWN, 0.75f)
+            device.waitForIdle()
+        }
+        return waitForRes(id)
     }
 
     private fun scrollUntilText(text: String, maxSwipes: Int = 5): UiObject2 {
