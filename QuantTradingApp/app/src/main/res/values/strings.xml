@@ -56,11 +56,14 @@
     <string name="stock_detail_notice">说明：以上基于公开行情字段和本机股票池计算，只做研究记录，不构成投资建议或交易指令。</string>
     <string name="stock_price_alert_button">目标价提醒</string>
     <string name="price_alert_dialog_title">%1$s 目标价提醒</string>
+    <string name="price_alert_waiting_for_fresh_quote">等待新鲜实时行情判断是否达到目标价。</string>
+    <string name="price_alert_preview_reached">现价 %1$s 已达到%2$s %3$s。</string>
+    <string name="price_alert_preview_pending">现价 %1$s，尚未达到%2$s %3$s。</string>
     <string name="price_alert_notice">提醒只保存在本机，用于研究观察；不连接券商、不下单、不构成交易指令。触发检查依赖下次行情刷新和系统通知权限。</string>
     <string name="price_alert_direction_above">上穿目标价</string>
     <string name="price_alert_direction_below">下破目标价</string>
     <string name="price_alert_target_hint">目标价</string>
-    <string name="price_alert_status_hint">当前现价 %1$s，请输入目标价查看触发状态。</string>
+    <string name="price_alert_status_hint">当前现价 %1$s，请输入目标价查看价格是否达到阈值。</string>
     <string name="price_alert_save">保存提醒</string>
     <string name="price_alert_delete">删除提醒</string>
     <string name="price_alert_invalid_target">请输入大于 0 的目标价</string>

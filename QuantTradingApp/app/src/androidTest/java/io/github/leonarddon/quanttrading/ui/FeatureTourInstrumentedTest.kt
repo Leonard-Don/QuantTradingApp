@@ -72,8 +72,7 @@ class FeatureTourInstrumentedTest {
         waitForTextContains("不构成投资建议")
         clickAnyText("关闭")
 
-        device.pressBack()
-        waitForDesc("选股")
+        returnFromAccountSettings()
     }
 
     private fun exerciseStockFlow() {
@@ -165,7 +164,14 @@ class FeatureTourInstrumentedTest {
         clickText("登录")
         waitForTextContains("已登录")
 
-        device.pressBack()
+        returnFromAccountSettings()
+    }
+
+    private fun returnFromAccountSettings() {
+        repeat(2) {
+            device.pressBack()
+            if (device.wait(Until.hasObject(By.desc("选股")), 2_000L)) return
+        }
         waitForDesc("选股")
     }
 
