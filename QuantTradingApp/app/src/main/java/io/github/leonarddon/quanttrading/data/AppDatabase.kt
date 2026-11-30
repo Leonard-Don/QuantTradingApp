@@ -129,7 +129,8 @@ data class StrategyEntity(
     val profitFactor: Double,
     val formula: String,
     val tagsCsv: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val backtestSample: String?
 )
 
 @Entity(tableName = "review_snapshots")
@@ -146,7 +147,8 @@ data class ReviewSnapshotEntity(
     val marketGrade: String,
     val marketRegime: String,
     val marketSummary: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val tradingDate: String?
 )
 
 @Dao
@@ -286,13 +288,21 @@ interface StrategyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(strategy: StrategyEntity)
 
+    @Query("UPDATE custom_strategies SET winRate = :winRate, maxDrawdown = :maxDrawdown, " +
+        "sharpeRatio = :sharpeRatio, annualReturn = :annualReturn, totalTrades = :totalTrades, " +
+        "profitFactor = :profitFactor, backtestSample = :sample WHERE id = :id")
+    suspend fun updateBacktest(
+        id: String, winRate: Double, maxDrawdown: Double, sharpeRatio: Double,
+        annualReturn: Double, totalTrades: Int, profitFactor: Double, sample: String
+    )
+
     @Query("DELETE FROM custom_strategies")
     suspend fun clear()
 }
 
 @Dao
 interface ReviewSnapshotDao {
-    @Query("SELECT * FROM review_snapshots ORDER BY date DESC LIMIT :limit")
+    @Query("SELECT * FROM review_snapshots ORDER BY createdAt DESC LIMIT :limit")
     suspend fun getRecent(limit: Int = 20): List<ReviewSnapshotEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -315,7 +325,7 @@ interface ReviewSnapshotDao {
         StrategyEntity::class,
         ReviewSnapshotEntity::class
     ],
-    version = 15,
+    version = CURRENT_DATABASE_VERSION,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -343,7 +353,7 @@ abstract class AppDatabase : RoomDatabase() {
 
 const val LOCAL_USER_ID = "local_user"
 const val DEFAULT_FILTER_ID = "default"
-private const val CURRENT_DATABASE_VERSION = 15
+private const val CURRENT_DATABASE_VERSION = 16
 
 val APP_DATABASE_MIGRATIONS: Array<Migration> = (1 until CURRENT_DATABASE_VERSION)
     .map { startVersion ->
@@ -594,7 +604,7 @@ private val CURRENT_TABLES = listOf(
             "`winRate` REAL NOT NULL, `maxDrawdown` REAL NOT NULL, `sharpeRatio` REAL NOT NULL, " +
             "`annualReturn` REAL NOT NULL, `totalTrades` INTEGER NOT NULL, " +
             "`profitFactor` REAL NOT NULL, `formula` TEXT NOT NULL, " +
-            "`tagsCsv` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`)",
+            "`tagsCsv` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `backtestSample` TEXT, PRIMARY KEY(`id`)",
         columns = listOf(
             textColumn("id", ""),
             textColumn("name", ""),
@@ -607,7 +617,8 @@ private val CURRENT_TABLES = listOf(
             realColumn("profitFactor"),
             textColumn("formula", ""),
             textColumn("tagsCsv", ""),
-            intColumn("createdAt")
+            intColumn("createdAt"),
+            ColumnSpec("backtestSample", { "NULL" }, nullable = true)
         )
     ),
     TableSpec(
@@ -617,7 +628,7 @@ private val CURRENT_TABLES = listOf(
             "`totalAmount` REAL NOT NULL, `sectorSummary` TEXT NOT NULL, " +
             "`strongStockSummary` TEXT NOT NULL, `marketScore` INTEGER NOT NULL, " +
             "`marketGrade` TEXT NOT NULL, `marketRegime` TEXT NOT NULL, `marketSummary` TEXT NOT NULL, " +
-            "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`date`)",
+            "`createdAt` INTEGER NOT NULL, `tradingDate` TEXT, PRIMARY KEY(`date`)",
         columns = listOf(
             textColumn("date", ""),
             intColumn("upCount"),
@@ -631,7 +642,8 @@ private val CURRENT_TABLES = listOf(
             textColumn("marketGrade", ""),
             textColumn("marketRegime", ""),
             textColumn("marketSummary", ""),
-            intColumn("createdAt")
+            intColumn("createdAt"),
+            ColumnSpec("tradingDate", { "NULL" }, nullable = true)
         )
     )
 )

@@ -13,6 +13,16 @@ class QuantDiagnosticPolicyTest {
     }
 
     @Test
+    fun ignoresLegacyEstimatesWithoutBacktestProvenance() {
+        val legacy = strategy("1", "旧估算", listOf("趋势"), winRate = 52.0, drawdown = 99.0)
+            .copy(backtestSample = null)
+        val report = checkNotNull(QuantDiagnosticPolicy.evaluate(listOf(legacy), emptyList()))
+        assertTrue(report.highlightStrategies.isEmpty())
+        assertTrue(report.riskItems.any { it.contains("未回测") })
+        assertTrue(report.riskItems.none { it.contains("最大回撤") || it.contains("样本胜率") })
+    }
+
+    @Test
     fun reportsRisksForConcentratedWeakStrategySetWithoutSignals() {
         val report = QuantDiagnosticPolicy.evaluate(
             listOf(
@@ -78,7 +88,8 @@ class QuantDiagnosticPolicyTest {
             totalTrades = trades,
             profitFactor = 1.12,
             formula = "close > ma20 && turnover > avg_turnover_20",
-            tags = tags
+            tags = tags,
+            backtestSample = "测试样本"
         )
     }
 

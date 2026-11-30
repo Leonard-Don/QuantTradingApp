@@ -166,7 +166,8 @@ object MarketDataRepository {
         return MarketDataResult.Success(
             data = cached.stocks,
             source = CACHE_SOURCE_NAME,
-            warnings = (warnings + cached.warningText()).distinct()
+            warnings = (warnings + cached.warningText()).distinct(),
+            isCached = true
         )
     }
 

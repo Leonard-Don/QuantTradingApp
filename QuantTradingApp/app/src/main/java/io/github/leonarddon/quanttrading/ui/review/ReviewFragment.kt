@@ -19,6 +19,7 @@ import io.github.leonarddon.quanttrading.R
 import io.github.leonarddon.quanttrading.databinding.FragmentReviewBinding
 import io.github.leonarddon.quanttrading.model.DailyResearchBriefReport
 import io.github.leonarddon.quanttrading.model.MarketAnalysisReport
+import io.github.leonarddon.quanttrading.model.MarketQuoteTime
 import io.github.leonarddon.quanttrading.model.PortfolioHolding
 import io.github.leonarddon.quanttrading.model.PortfolioHoldingReport
 import io.github.leonarddon.quanttrading.model.PortfolioStressReport
@@ -30,6 +31,7 @@ import io.github.leonarddon.quanttrading.model.WatchlistHealthReport
 import io.github.leonarddon.quanttrading.viewmodel.ReviewViewModel
 import kotlin.math.abs
 import java.text.DecimalFormat
+import java.time.Instant
 import java.util.Locale
 
 class ReviewFragment : Fragment() {
@@ -342,7 +344,7 @@ class ReviewFragment : Fragment() {
         } else {
             buildHistorySummary(currentHistory) + "\n\n历史快照：\n\n" +
                 currentHistory.joinToString("\n\n") { snapshot ->
-                "${snapshot.date}\n" +
+                "${snapshotDates(snapshot)}\n" +
                     "上涨/下跌样本：${snapshot.upCount}/${snapshot.downCount}，涨停/跌停样本：${snapshot.limitUpCount}/${snapshot.limitDownCount}\n" +
                     "样本成交额：${priceFormat.format(snapshot.totalAmount)}亿\n" +
                     snapshotMarketLine(snapshot) +
@@ -627,29 +629,36 @@ class ReviewFragment : Fragment() {
     }
 
     private fun buildHistorySummary(history: List<ReviewSnapshot>): String {
-        val latest = history.first()
+        val datedHistory = history.filter { it.tradingDate != null }.sortedByDescending { it.tradingDate }
+        val latest = datedHistory.firstOrNull() ?: history.first()
         val base = buildString {
             append("历史摘要：已保存 ${history.size} 条本机复盘快照。\n")
-            append("最近快照：${latest.date}，上涨/下跌样本 ${latest.upCount}/${latest.downCount}，")
+            append("最近快照：${snapshotDates(latest)}，上涨/下跌样本 ${latest.upCount}/${latest.downCount}，")
             append("样本成交额 ${priceFormat.format(latest.totalAmount)}亿。\n")
-            append(buildMarketSnapshotTrend(history))
+            append(buildMarketSnapshotTrend(datedHistory))
         }
 
-        if (history.size < 2) {
+        if (datedHistory.size < 2) {
             return base + "积累至少两个交易日快照后，将自动展示样本强弱、成交额和涨跌停记录变化。"
         }
 
-        val previous = history[1]
+        val previous = datedHistory[1]
         val latestStrength = latest.upCount - latest.downCount
         val previousStrength = previous.upCount - previous.downCount
         val amountDelta = latest.totalAmount - previous.totalAmount
         return base +
-            "较上一快照（${previous.date}）：样本成交额 ${formatAmountDelta(amountDelta)}，" +
+            "较上一交易日快照（${previous.tradingDate}）：样本成交额 ${formatAmountDelta(amountDelta)}，" +
             "上涨样本 ${formatSignedCount(latest.upCount - previous.upCount)}，" +
             "强弱差 ${formatSignedCount(latestStrength - previousStrength)}，" +
             "涨停样本 ${formatSignedCount(latest.limitUpCount - previous.limitUpCount)}，" +
             "跌停样本 ${formatSignedCount(latest.limitDownCount - previous.limitDownCount)}。\n" +
             "说明：历史回溯仅比较本机样本记录，用于复盘观察，不构成投资建议。"
+    }
+
+    private fun snapshotDates(snapshot: ReviewSnapshot): String {
+        val collectedOn = if (snapshot.tradingDate == null) snapshot.date
+            else Instant.ofEpochMilli(snapshot.createdAt).atZone(MarketQuoteTime.zone).toLocalDate().toString()
+        return "采集日 $collectedOn · 行情交易日 ${snapshot.tradingDate ?: "未知"}"
     }
 
     private fun snapshotMarketLine(snapshot: ReviewSnapshot): String {

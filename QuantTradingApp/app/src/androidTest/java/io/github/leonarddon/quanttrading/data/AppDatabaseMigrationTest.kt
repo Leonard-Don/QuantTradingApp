@@ -54,6 +54,33 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun migrationFromVersion15PreservesFormulaAndLeavesOldMetricsUnverified() {
+        createLegacyDatabase(version = 15).use { database ->
+            database.execSQL("CREATE TABLE custom_strategies (id TEXT PRIMARY KEY, formula TEXT, winRate REAL)")
+            database.execSQL("INSERT INTO custom_strategies VALUES ('example', 'close > ma20', 53.6)")
+            database.execSQL("CREATE TABLE review_snapshots (date TEXT PRIMARY KEY, upCount INTEGER)")
+            database.execSQL("INSERT INTO review_snapshots VALUES ('2026-11-29', 2)")
+        }
+
+        val database = openMigratedDatabase()
+        try {
+            val sqlite = database.openHelper.readableDatabase
+            sqlite.query("SELECT formula, backtestSample FROM custom_strategies").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("close > ma20", cursor.getString(0))
+                assertTrue(cursor.isNull(1))
+            }
+            sqlite.query("SELECT date, tradingDate FROM review_snapshots").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("2026-11-29", cursor.getString(0))
+                assertTrue(cursor.isNull(1))
+            }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun migrationFromLegacyVersion7PreservesLocalStateAndDropsLegacyAccessColumns() {
         createLegacyDatabase(version = 7).use { database ->
             database.execSQL(

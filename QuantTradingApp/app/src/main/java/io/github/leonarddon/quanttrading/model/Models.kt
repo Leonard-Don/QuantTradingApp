@@ -1,5 +1,7 @@
 package io.github.leonarddon.quanttrading.model
 
+import java.time.Instant
+
 data class StockInfo(
     val code: String,
     val name: String,
@@ -17,7 +19,8 @@ data class StockInfo(
     val yesterdayClose: Double = 0.0,
     val ma5: Double = 0.0,
     val ma10: Double = 0.0,
-    val ma20: Double = 0.0
+    val ma20: Double = 0.0,
+    val quotedAt: Instant? = null
 )
 
 data class MovingAverageInfo(
@@ -82,7 +85,8 @@ data class ReviewSnapshot(
     val marketGrade: String = "",
     val marketRegime: String = "",
     val marketSummary: String = "",
-    val createdAt: Long
+    val createdAt: Long,
+    val tradingDate: String? = null
 )
 
 data class Post(
@@ -111,14 +115,15 @@ data class Strategy(
     val id: String,
     val name: String,
     val description: String,
-    val winRate: Double,
-    val maxDrawdown: Double,
-    val sharpeRatio: Double,
+    val winRate: Double = 0.0,
+    val maxDrawdown: Double = 0.0,
+    val sharpeRatio: Double = 0.0,
     val annualReturn: Double = 0.0,
     val totalTrades: Int = 0,
     val profitFactor: Double = 0.0,
     val formula: String = "",
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val backtestSample: String? = null
 )
 
 data class QuantSignal(

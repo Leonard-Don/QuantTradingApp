@@ -8,6 +8,7 @@ import io.github.leonarddon.quanttrading.data.LocalStateRepository
 import io.github.leonarddon.quanttrading.model.DailyResearchBriefPolicy
 import io.github.leonarddon.quanttrading.model.MarketAnalysisPolicy
 import io.github.leonarddon.quanttrading.model.MarketOverview
+import io.github.leonarddon.quanttrading.model.MarketQuoteTime
 import io.github.leonarddon.quanttrading.model.PortfolioHoldingPolicy
 import io.github.leonarddon.quanttrading.model.PortfolioStressPolicy
 import io.github.leonarddon.quanttrading.model.ResearchPlanPolicy
@@ -19,8 +20,7 @@ import io.github.leonarddon.quanttrading.model.WatchlistHealthPolicy
 import io.github.leonarddon.quanttrading.network.MarketDataResult
 import io.github.leonarddon.quanttrading.network.MarketDataRepository
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.*
+import java.time.LocalDate
 
 class ReviewViewModel : ViewModel() {
 
@@ -48,6 +48,7 @@ class ReviewViewModel : ViewModel() {
     }
 
     fun loadAllData() {
+        val generation = LocalStateRepository.accountDataGeneration
         viewModelScope.launch {
             _isLoading.value = true
 
@@ -69,7 +70,7 @@ class ReviewViewModel : ViewModel() {
             }
             _marketOverview.value = marketIndices
 
-            loadReviewData(marketIndices, marketWarnings)
+            loadReviewData(marketIndices, marketWarnings, generation)
             loadReviewHistory()
 
             _isLoading.value = false
@@ -78,9 +79,11 @@ class ReviewViewModel : ViewModel() {
 
     private suspend fun loadReviewData(
         marketIndices: List<MarketOverview>,
-        marketWarnings: List<String>
+        marketWarnings: List<String>,
+        generation: Long
     ) {
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        val collectedOn = LocalDate.now(MarketQuoteTime.zone)
+        val today = collectedOn.toString()
         val watchlistCodes = LocalStateRepository.getWatchlistCodes()
         val holdings = LocalStateRepository.getPortfolioHoldings()
         val holdingCodes = holdings.map { it.code }
@@ -90,7 +93,9 @@ class ReviewViewModel : ViewModel() {
         val quoteWarnings = (quoteResult as? MarketDataResult.Success)?.warnings.orEmpty()
         val liveStocks = quoteResult.getOrNull().orEmpty()
         val usingFallback = quoteResult is MarketDataResult.Failure || liveStocks.isEmpty()
-        val usingCachedQuotes = quoteSource.contains("缓存")
+        val usingCachedQuotes = (quoteResult as? MarketDataResult.Success)?.isCached == true
+        val tradingDate = if (usingFallback || usingCachedQuotes) null
+            else MarketQuoteTime.commonTradingDate(liveStocks, collectedOn)
         val stocks = if (usingFallback) getFallbackStocks() else liveStocks
         val watchlistCodeSet = watchlistCodes.toSet()
         val watchlistStocks = stocks.filter { it.code in watchlistCodeSet }
@@ -180,6 +185,10 @@ class ReviewViewModel : ViewModel() {
             researchPlanReport = researchPlanReport,
             marketAnalysisReport = marketAnalysisReport
         )
+        if (generation != LocalStateRepository.accountDataGeneration) return
+        val archived = tradingDate != null &&
+            LocalStateRepository.saveReviewSnapshot(reviewData, tradingDate.toString(), generation)
+        if (generation != LocalStateRepository.accountDataGeneration) return
         _reviewData.value = reviewData
         _reviewStatus.value = if (usingFallback) {
             val reason = (quoteResult as? MarketDataResult.Failure)?.message ?: "多源 quote 暂无可用行情"
@@ -189,12 +198,13 @@ class ReviewViewModel : ViewModel() {
             val warnings = (quoteWarnings + marketWarnings).distinct().take(2)
             val warningText = warnings.joinToString("；").takeIf { it.isNotBlank() }?.let { "\n数据源提示：$it。" }.orEmpty()
             val indexText = if (marketIndices.isEmpty()) "指数 quote 暂不可用" else "指数 quote ${marketIndices.size} 个"
-            "行情来自 $source；$indexText；复盘统计基于当前 ${stocks.size}/${sampleCodes.size} 只行情池样本，自选池跟踪 ${watchlistStocks.size}/${watchlistCodes.size} 只，不代表全市场覆盖。已保存为本机历史快照。$warningText"
+            val archiveStatus = when {
+                usingCachedQuotes -> "本机缓存只供当前查看。"
+                !archived -> "无法从报价确认统一交易日，当前统计仅供查看。"
+                else -> "采集日 $today，行情交易日 $tradingDate，已保存交易日快照。"
+            }
+            "行情来自 $source；$indexText；复盘统计基于当前 ${stocks.size}/${sampleCodes.size} 只行情池样本，自选池跟踪 ${watchlistStocks.size}/${watchlistCodes.size} 只，不代表全市场覆盖。$archiveStatus$warningText"
         }
-        if (!usingFallback) {
-            LocalStateRepository.saveReviewSnapshot(reviewData)
-        }
-        loadReviewHistory()
     }
 
     fun selectTab(position: Int) {

@@ -1,5 +1,7 @@
 package io.github.leonarddon.quanttrading.network
 
+import io.github.leonarddon.quanttrading.model.MarketQuoteTime
+
 import io.github.leonarddon.quanttrading.BuildConfig
 import io.github.leonarddon.quanttrading.model.IndustryPolicy
 import io.github.leonarddon.quanttrading.model.MarketOverview
@@ -64,7 +66,8 @@ object SinaStockApi {
                 high = fields.getOrNull(4).toDoubleValue(),
                 low = fields.getOrNull(5).toDoubleValue(),
                 open = fields.getOrNull(1).toDoubleValue(),
-                yesterdayClose = yesterdayClose
+                yesterdayClose = yesterdayClose,
+                quotedAt = MarketQuoteTime.sina(fields.getOrNull(30), fields.getOrNull(31))
             )
         }
         return stocks

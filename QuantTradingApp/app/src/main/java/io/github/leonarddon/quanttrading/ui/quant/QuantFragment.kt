@@ -133,13 +133,18 @@ class QuantFragment : Fragment() {
             if (strategy.formula.isNotBlank()) {
                 append("研究公式：\n${strategy.formula}\n\n")
             }
-            append("历史样本指标：\n")
-            append("• 样本年化：${String.format(Locale.CHINA, "%.1f", strategy.annualReturn)}%\n")
-            append("• 样本胜率：${String.format(Locale.CHINA, "%.1f", strategy.winRate)}%\n")
-            append("• 最大回撤：${String.format(Locale.CHINA, "%.1f", strategy.maxDrawdown)}%\n")
-            append("• 夏普比率：${String.format(Locale.CHINA, "%.2f", strategy.sharpeRatio)}\n")
-            append("• 样本次数：${strategy.totalTrades}\n")
-            append("• 盈亏比：${String.format(Locale.CHINA, "%.2f", strategy.profitFactor)}\n")
+            if (strategy.backtestSample == null) {
+                append(getString(R.string.strategy_not_backtested)).append('\n')
+            } else {
+                append("上次历史模拟：${strategy.backtestSample}\n")
+                append("• 样本年化：${String.format(Locale.CHINA, "%.1f", strategy.annualReturn)}%\n")
+                if (strategy.totalTrades > 0) {
+                    append("• 样本胜率：${String.format(Locale.CHINA, "%.1f", strategy.winRate)}%\n")
+                }
+                append("• 最大回撤：${String.format(Locale.CHINA, "%.1f", strategy.maxDrawdown)}%\n")
+                append("• 夏普比率：${String.format(Locale.CHINA, "%.2f", strategy.sharpeRatio)}\n")
+                append("• 样本次数：${strategy.totalTrades}\n")
+            }
             append("\n标签：${strategy.tags.joinToString("、")}")
             append("\n\n说明：以上为历史模拟和样本统计，不构成投资建议。")
         }
@@ -176,6 +181,9 @@ class QuantFragment : Fragment() {
             .setView(dialogView)
             .setPositiveButton("开始模拟", null)
             .setNegativeButton("取消", null)
+            .setNeutralButton("离线样本") { _, _ ->
+                viewModel.runBacktest(strategy.id, offlineSample = true)
+            }
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

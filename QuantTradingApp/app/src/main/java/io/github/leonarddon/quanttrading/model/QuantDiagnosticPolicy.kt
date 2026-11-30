@@ -20,9 +20,11 @@ object QuantDiagnosticPolicy {
             it.formula.isNotBlank() && QuantFormulaPolicy.isAllowed(it.formula)
         }
         val formulaCoverage = validFormulaCount * 1.0 / strategyDivisor
-        val avgWinRate = strategies.map { it.winRate }.averageOrZero()
-        val avgDrawdown = strategies.map { it.maxDrawdown }.averageOrZero()
-        val avgSharpe = strategies.map { it.sharpeRatio }.averageOrZero()
+        val backtested = strategies.filter { it.backtestSample != null }
+        val withTrades = backtested.filter { it.totalTrades > 0 }
+        val avgWinRate = withTrades.map { it.winRate }.averageOrZero()
+        val avgDrawdown = backtested.map { it.maxDrawdown }.averageOrZero()
+        val avgSharpe = backtested.map { it.sharpeRatio }.averageOrZero()
         val avgSignalStrength = signals.map { it.strength.toDouble() }.averageOrZero()
         val topTag = strategies
             .flatMap { it.tags.ifEmpty { listOf("未分类") } }
@@ -30,9 +32,9 @@ object QuantDiagnosticPolicy {
             .eachCount()
             .maxByOrNull { it.value }
         val topTagRatio = (topTag?.value ?: 0) * 1.0 / strategyDivisor
-        val highDrawdownCount = strategies.count { it.maxDrawdown >= 16.0 }
-        val lowWinRateCount = strategies.count { it.winRate < 53.0 }
-        val thinTradeCount = strategies.count { it.totalTrades in 1..79 }
+        val highDrawdownCount = backtested.count { it.maxDrawdown >= 16.0 }
+        val lowWinRateCount = withTrades.count { it.winRate < 53.0 }
+        val thinTradeCount = backtested.count { it.totalTrades < 80 }
         val invalidFormulaCount = strategies.count {
             it.formula.isNotBlank() && !QuantFormulaPolicy.isAllowed(it.formula)
         }
@@ -40,8 +42,8 @@ object QuantDiagnosticPolicy {
         val score = (
             64 +
                 (formulaCoverage * 10).toInt() +
-                ((avgWinRate - 52.0) * 1.2).toInt() +
-                ((avgSharpe - 1.0) * 12).toInt() +
+                (if (withTrades.isEmpty()) 0 else ((avgWinRate - 52.0) * 1.2).toInt()) +
+                (if (backtested.isEmpty()) 0 else ((avgSharpe - 1.0) * 12).toInt()) +
                 ((avgSignalStrength - 50.0) * 0.2).toInt() -
                 ((avgDrawdown - 12.0).coerceAtLeast(0.0) * 0.8).toInt() -
                 highDrawdownCount * 4 -
@@ -52,6 +54,9 @@ object QuantDiagnosticPolicy {
             ).coerceIn(0, 100)
 
         val risks = buildList {
+            if (backtested.size < strategyCount) {
+                add("${strategyCount - backtested.size} 个模型未回测，未计入绩效诊断。")
+            }
             if (signals.isEmpty()) {
                 add("当前无可用模型信号，需先确认 quote 与历史 K 线数据源是否稳定。")
             }
@@ -75,7 +80,7 @@ object QuantDiagnosticPolicy {
             }
         }
 
-        val highlights = strategies
+        val highlights = backtested
             .sortedByDescending { qualityScore(it) }
             .take(3)
 
@@ -98,7 +103,9 @@ object QuantDiagnosticPolicy {
         return QuantDiagnosticReport(
             score = score,
             grade = gradeFor(score),
-            strategyCoverageText = "策略库 $strategyCount 个，合规公式覆盖 ${formatRatio(formulaCoverage)}，平均回撤 ${formatRatio(avgDrawdown / 100.0)}。",
+            strategyCoverageText = "策略库 $strategyCount 个，合规公式覆盖 ${formatRatio(formulaCoverage)}，" +
+                "已回测 ${backtested.size} 个。" +
+                if (backtested.isEmpty()) "" else "平均回撤 ${formatRatio(avgDrawdown / 100.0)}。",
             signalCoverageText = if (signals.isEmpty()) {
                 "当前无模型信号样本。"
             } else {

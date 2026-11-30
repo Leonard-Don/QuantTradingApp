@@ -18,6 +18,8 @@ import io.github.leonarddon.quanttrading.model.hasMovingAverageData
 import io.github.leonarddon.quanttrading.network.MarketDataResult
 import io.github.leonarddon.quanttrading.network.MarketDataRepository
 import io.github.leonarddon.quanttrading.util.NotificationHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class StockSelectViewModel : ViewModel() {
@@ -45,6 +47,9 @@ class StockSelectViewModel : ViewModel() {
 
     private var allStocks: List<StockInfo> = emptyList()
     private var keyword: String = ""
+    private var searchJob: Job? = null
+    private var searchStocks: List<StockInfo> = emptyList()
+    private var searchStatus: String = ""
     private var criteria = StockFilterCriteria()
     private var baseDataStatus: String = ""
     private var watchlistCodeSet: Set<String> = emptySet()
@@ -82,6 +87,7 @@ class StockSelectViewModel : ViewModel() {
                             allStocks = getFallbackData()
                             baseDataStatus = "多源 quote 暂无可用行情，当前展示离线样本数据。"
                         } else {
+                            if (!quoteResult.isCached) refreshTriggeredAlerts(result)
                             val enriched = attachMovingAverages(result)
                             allStocks = enriched.stocks
                             val maCount = allStocks.count { it.hasMovingAverageData() }
@@ -100,13 +106,13 @@ class StockSelectViewModel : ViewModel() {
                         _error.value = "行情请求失败，已切换离线样本。"
                     }
                 }
-                refreshTriggeredAlerts(allStocks)
                 applyCurrentFilter()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 allStocks = getFallbackData()
                 baseDataStatus = "实时行情暂不可用，当前展示离线样本数据。"
                 _error.value = "网络请求失败，已切换离线样本。"
-                refreshTriggeredAlerts(allStocks)
                 applyCurrentFilter()
             } finally {
                 _isLoading.value = false
@@ -115,54 +121,44 @@ class StockSelectViewModel : ViewModel() {
     }
 
     fun searchStocks(input: String) {
-        keyword = input.trim()
-        if (keyword.isBlank()) {
+        searchJob?.cancel()
+        val query = input.trim()
+        keyword = query
+        searchStocks = emptyList()
+        if (query.isBlank()) {
             applyCurrentFilter()
             return
         }
 
-        val searchCodes = if (keyword.matches(Regex("\\d{6}"))) {
-            listOf(keyword)
+        val exactCode = query.matches(Regex("\\d{6}"))
+        val codes = if (exactCode) listOf(query) else StockSearchIndex.searchCodes(query)
+        searchStatus = if (codes.isEmpty()) {
+            "未在本机股票索引中匹配“$query”。可输入 6 位股票代码，或搜索名称、拼音简写。"
         } else {
-            StockSearchIndex.searchCodes(keyword)
+            "正在查询“$query”的行情…"
         }
+        applyCurrentFilter()
+        if (codes.isEmpty()) return
 
-        if (searchCodes.isNotEmpty()) {
-            viewModelScope.launch {
-                _isLoading.value = true
-                when (val quoteResult = MarketDataRepository.getQuoteResult(searchCodes)) {
-                    is MarketDataResult.Success -> {
-                        val quotes = quoteResult.data
-                        if (quotes.isNotEmpty()) {
-                            val enriched = attachMovingAverages(quotes)
-                            val enrichedQuotes = enriched.stocks
-                            mergeSearchResults(enrichedQuotes)
-                            refreshTriggeredAlerts(enrichedQuotes)
-                            val maCount = enrichedQuotes.count { it.hasMovingAverageData() }
-                            val sourceStatus = "行情源：${quoteResult.source}；均线源：${enriched.source ?: "暂无可用 K 线"} $maCount/${enrichedQuotes.size}。"
-                            baseDataStatus = if (keyword.matches(Regex("\\d{6}"))) {
-                                "已按股票代码查询多源 quote；$sourceStatus"
-                            } else {
-                                "已按关键词“$keyword”在本机股票索引匹配 ${searchCodes.size} 只，并查询多源 quote；$sourceStatus"
-                            }
-                        } else {
-                            baseDataStatus = if (keyword.matches(Regex("\\d{6}"))) {
-                                "未能查询到代码 $keyword 的多源 quote，请确认代码或稍后刷新。"
-                            } else {
-                                "本机索引匹配到 ${searchCodes.size} 只样本，但多源 quote 暂无可用结果，当前不展示离线搜索结果。"
-                            }
-                        }
-                    }
-                    is MarketDataResult.Failure -> {
-                        baseDataStatus = "${quoteResult.message}，当前不展示离线搜索结果。"
-                        _error.value = "搜索行情请求失败，请稍后重试。"
-                    }
-                }
-                applyCurrentFilter()
-                _isLoading.value = false
+        searchJob = viewModelScope.launch {
+            val quoteResult = MarketDataRepository.getQuoteResult(codes)
+            if (quoteResult is MarketDataResult.Success && !quoteResult.isCached && quoteResult.data.isNotEmpty()) {
+                refreshTriggeredAlerts(quoteResult.data)
+                val enriched = attachMovingAverages(quoteResult.data)
+                if (keyword != query) return@launch
+                searchStocks = enriched.stocks
+                searchStatus = buildDataSourceStatus(
+                    quoteSource = quoteResult.source,
+                    maSource = enriched.source,
+                    maCount = enriched.stocks.count { it.hasMovingAverageData() },
+                    total = enriched.stocks.size,
+                    warnings = quoteResult.warnings + enriched.warnings
+                )
+            } else {
+                if (keyword != query) return@launch
+                val reason = (quoteResult as? MarketDataResult.Failure)?.message ?: "多源 quote 暂无可用行情"
+                searchStatus = "$reason，当前不展示离线搜索结果。"
             }
-        } else {
-            baseDataStatus = "未在本机股票索引中匹配“$keyword”。可输入 6 位股票代码，或搜索名称、拼音简写。"
             applyCurrentFilter()
         }
     }
@@ -271,8 +267,8 @@ class StockSelectViewModel : ViewModel() {
     private fun applyCurrentFilter() {
         _boardSnapshot.value = StockBoardPolicy.summarize(allStocks)
         val result = StockFilterPolicy.filter(
-            stocks = allStocks,
-            keyword = keyword,
+            stocks = if (keyword.isBlank()) allStocks else searchStocks,
+            keyword = "",
             criteria = criteria,
             watchlistCodes = watchlistCodeSet
         )
@@ -280,28 +276,29 @@ class StockSelectViewModel : ViewModel() {
         val effectiveSortMode = result.effectiveSortMode
 
         _dataStatus.value = when {
+            keyword.isNotBlank() && searchStocks.isEmpty() -> searchStatus
             result.watchlistEmpty -> {
                 "自选池为空。可在股票卡片右上角点星标加入，自选记录会保存在本机。"
             }
             effectiveSortMode == StockFilterPolicy.WATCHLIST_FILTER -> {
-                "$baseDataStatus\n自选池已保存 ${watchlistCodeSet.size} 只，当前条件可展示 ${filtered.size} 只；仅作本机跟踪和研究参考。"
+                "${currentDataStatus()}\n自选池已保存 ${watchlistCodeSet.size} 只，当前条件可展示 ${filtered.size} 只；仅作本机跟踪和研究参考。"
             }
             result.sourceRequired -> {
                 "$effectiveSortMode 需要接入专门合规数据源，当前不展示模拟名单。"
             }
             effectiveSortMode == "多因子" -> {
-                "$baseDataStatus\n当前条件：PE 1-35、PB 0.1-6，并按涨跌幅和估值排序；仅基于当前行情池可用字段。"
+                "${currentDataStatus()}\n当前条件：PE 1-35、PB 0.1-6，并按涨跌幅和估值排序；仅基于当前行情池可用字段。"
             }
             effectiveSortMode == "每日样本池" -> {
-                "$baseDataStatus\n当前条件：按样本成交额、涨跌幅和估值生成本机观察池，不代表全市场精选。"
+                "${currentDataStatus()}\n当前条件：按样本成交额、涨跌幅和估值生成本机观察池，不代表全市场精选。"
             }
             result.movingAverageUnavailable -> {
                 "均线筛选需要历史 K 线数据源；当前历史 K 线暂不可用，不展示模拟均线结果。"
             }
             effectiveSortMode == "均线强势" -> {
-                "$baseDataStatus\n当前条件：现价 >= MA5 >= MA10 >= MA20，仅作数据观察。"
+                "${currentDataStatus()}\n当前条件：现价 >= MA5 >= MA10 >= MA20，仅作数据观察。"
             }
-            else -> baseDataStatus
+            else -> currentDataStatus()
         }
         _stocks.value = filtered
     }
@@ -328,12 +325,10 @@ class StockSelectViewModel : ViewModel() {
         )
     }
 
-    private fun mergeSearchResults(stocks: List<StockInfo>) {
-        val searchCodes = stocks.map { it.code }.toSet()
-        allStocks = stocks + allStocks.filterNot { it.code in searchCodes }
-    }
+    private fun currentDataStatus(): String = if (keyword.isBlank()) baseDataStatus else searchStatus
 
     private suspend fun refreshTriggeredAlerts(stocks: List<StockInfo>) {
+        if (!NotificationHelper.canPostNotifications(MyApp.instance)) return
         val triggers = LocalStateRepository.consumeTriggeredPriceAlerts(stocks)
         triggers.forEach { trigger ->
             NotificationHelper.showPriceAlert(MyApp.instance, trigger)

@@ -30,6 +30,7 @@ import io.github.leonarddon.quanttrading.model.StockResearchPolicy
 import io.github.leonarddon.quanttrading.model.StockResearchReport
 import io.github.leonarddon.quanttrading.viewmodel.StockSelectViewModel
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.util.Locale
 
 class StockSelectFragment : Fragment() {
@@ -266,6 +267,10 @@ class StockSelectFragment : Fragment() {
             }
 
             fun renderStatus() {
+                if (!StockPriceAlertPolicy.isFreshQuote(stock, Instant.now())) {
+                    dialogBinding.tvAlertStatus.setText(R.string.price_alert_waiting_for_fresh_quote)
+                    return
+                }
                 val targetPrice = dialogBinding.etAlertTargetPrice.text
                     ?.toString()
                     ?.trim()
@@ -283,8 +288,14 @@ class StockSelectFragment : Fragment() {
                     targetPrice = targetPrice,
                     direction = selectedDirection()
                 )
-                dialogBinding.tvAlertStatus.text =
-                    StockPriceAlertPolicy.evaluate(draftAlert, stock.price).statusText
+                val evaluation = StockPriceAlertPolicy.evaluate(draftAlert, stock.price)
+                dialogBinding.tvAlertStatus.text = getString(
+                    if (evaluation.triggered) R.string.price_alert_preview_reached
+                    else R.string.price_alert_preview_pending,
+                    formatPrice(stock.price),
+                    draftAlert.direction.displayName,
+                    formatPrice(draftAlert.targetPrice)
+                )
             }
 
             dialogBinding.etAlertTargetPrice.doOnTextChanged { _, _, _, _ -> renderStatus() }
